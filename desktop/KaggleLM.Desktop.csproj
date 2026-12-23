@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- Matches the locally installed .NET 10 ASP.NET Core & WindowsDesktop runtimes -->
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>KaggleLM.Desktop</RootNamespace>
+    <AssemblyName>KaggleLM</AssemblyName>
+    <ApplicationTitle>KaggleLM</ApplicationTitle>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Ensure ASP.NET Core runtime assemblies are available inside the WPF host process -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\backend\KaggleLM.Api.csproj" />
+  </ItemGroup>
+
+  <!-- Copy built React UI from desktop/wwwroot into output/publish directory -->
+  <ItemGroup Condition="Exists('wwwroot\index.html')">
+    <Content Include="wwwroot\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- Exclude bundled backend files that would conflict or duplicate during publish -->
+  <ItemGroup>
+    <Content Remove="..\backend\config.json" />
+    <Content Remove="..\backend\deploy_bundle\**\*" />
+  </ItemGroup>
+
+</Project>

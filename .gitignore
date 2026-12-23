@@ -1,0 +1,40 @@
+# Local secrets and configuration
+config.json
+**/config.json
+kaggle.json
+**/kaggle.json
+.env
+*.local.json
+
+# Generated Kaggle deployment bundle
+deploy_bundle/
+**/deploy_bundle/
+
+# .NET build outputs
+bin/
+obj/
+**/bin/
+**/obj/
+*.user
+*.suo
+.vs/
+
+# Frontend dependencies & build outputs
+node_modules/
+**/node_modules/
+dist/
+
+# Desktop bundled web assets & publish output
+desktop/wwwroot/
+desktop/publish/
+
+# Python artifacts
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.venv/
+
+# Logs & OS junk
+*.log
+.DS_Store
+Thumbs.db
