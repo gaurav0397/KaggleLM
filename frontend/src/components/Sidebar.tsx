@@ -6,6 +6,7 @@ import {
   FileCode2,
   FileJson,
   FileText,
+  Film,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -200,6 +201,7 @@ export function Sidebar({
 
   const navItems: Array<{ id: NavView; label: string; icon: typeof MessageSquareText }> = [
     { id: 'chat', label: 'Chat Workspace', icon: MessageSquareText },
+    { id: 'video', label: 'Video Studio', icon: Film },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 

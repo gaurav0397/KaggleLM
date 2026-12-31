@@ -38,10 +38,11 @@ dotnet publish $DesktopCsproj `
     -o $PublishDir
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
 
-Write-Host "==> 4/4 Copying worker template alongside KaggleLM.exe..." -ForegroundColor Cyan
+Write-Host "==> 4/4 Copying worker templates alongside KaggleLM.exe..." -ForegroundColor Cyan
 $PublishedWorkerDir = Join-Path $PublishDir "worker"
 New-Item -ItemType Directory -Path $PublishedWorkerDir -Force | Out-Null
 Copy-Item -Path $WorkerSource -Destination (Join-Path $PublishedWorkerDir "server_template.py") -Force
+Copy-Item -Path (Join-Path $RepoRoot "worker\video_worker_template.py") -Destination (Join-Path $PublishedWorkerDir "video_worker_template.py") -Force
 
 $ExePath = Join-Path $PublishDir "KaggleLM.exe"
 if (-not (Test-Path $ExePath)) {

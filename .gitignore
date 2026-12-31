@@ -9,6 +9,8 @@ kaggle.json
 # Generated Kaggle deployment bundle
 deploy_bundle/
 **/deploy_bundle/
+deploy_bundle_video/
+**/deploy_bundle_video/
 
 # .NET build outputs
 bin/

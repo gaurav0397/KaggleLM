@@ -1,21 +1,27 @@
 import {
   ChevronDown,
   Clock,
+  Film,
   Loader2,
+  MessageSquareText,
   Rocket,
   Square,
   Timer,
 } from 'lucide-react';
 import {
   CUSTOM_MODEL_OPTION,
+  DEFAULT_VIDEO_MODEL_ID,
   IDLE_TIMEOUT_OPTIONS,
   MODEL_PRESETS,
   type StatusResponse,
+  type WorkerMode,
   type WorkerState,
 } from '../types/api';
 import { MAX_SESSION_SECONDS } from '../hooks/useWorkerStatus';
 
 interface DeployControlBarProps {
+  deployMode: WorkerMode;
+  onChangeDeployMode: (mode: WorkerMode) => void;
   selectedPreset: string;
   onSelectPreset: (value: string) => void;
   customModel: string;
@@ -86,6 +92,8 @@ function formatIdle(totalSeconds: number | null): string {
 }
 
 export function DeployControlBar({
+  deployMode,
+  onChangeDeployMode,
   selectedPreset,
   onSelectPreset,
   customModel,
@@ -103,7 +111,10 @@ export function DeployControlBar({
 }: DeployControlBarProps) {
   const pill = PILL_STYLES[status.state];
   const isCustom = selectedPreset === CUSTOM_MODEL_OPTION;
-  const effectiveModel = (isCustom ? customModel : selectedPreset).trim();
+  const isVideoMode = deployMode === 'video';
+  const effectiveModel = isVideoMode
+    ? DEFAULT_VIDEO_MODEL_ID
+    : (isCustom ? customModel : selectedPreset).trim();
   const canStop =
     !isStopping &&
     (status.state === 'Online' ||
@@ -120,35 +131,77 @@ export function DeployControlBar({
   return (
     <header className="shrink-0 border-b border-white/[0.08] bg-[#0c0c0f]/95 backdrop-blur-md">
       <div className="flex min-h-14 flex-wrap items-center justify-between gap-2.5 px-4 py-2">
-        {/* Left group: Model selector + Custom input + Idle timeout */}
+        {/* Left group: Mode toggle + Model selector + Custom input + Idle timeout */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <select
-              aria-label="Target Ollama model"
-              value={selectedPreset}
-              onChange={(e) => onSelectPreset(e.target.value)}
-              className="h-8 appearance-none rounded-lg border border-white/[0.1] bg-[#141418] py-0 pr-7 pl-2.5 font-mono text-xs text-zinc-100 outline-none transition-colors hover:border-white/[0.18] focus:border-violet-500/60"
+          {/* Compact LLM | Video Mode Toggle */}
+          <div
+            role="group"
+            aria-label="Worker deploy mode"
+            className="inline-flex h-8 items-center rounded-lg border border-white/[0.1] bg-[#141418] p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => onChangeDeployMode('llm')}
+              className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                !isVideoMode
+                  ? 'bg-white/[0.12] text-zinc-100'
+                  : 'text-zinc-500 hover:text-zinc-300'
+              }`}
             >
-              {MODEL_PRESETS.map((preset) => (
-                <option key={preset.id} value={preset.id} className="bg-[#141418] text-zinc-100">
-                  {preset.label} — {preset.description} ({preset.vramHint})
-                </option>
-              ))}
-              <option value={CUSTOM_MODEL_OPTION} className="bg-[#141418] text-zinc-100">
-                Custom model…
-              </option>
-            </select>
-            <ChevronDown className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <MessageSquareText className="h-3 w-3" />
+              LLM
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeDeployMode('video')}
+              className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                isVideoMode
+                  ? 'bg-violet-600 text-white shadow-sm'
+                  : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              <Film className="h-3 w-3" />
+              Video
+            </button>
           </div>
 
-          {isCustom && (
-            <input
-              type="text"
-              value={customModel}
-              onChange={(e) => onChangeCustomModel(e.target.value)}
-              placeholder="e.g. llama3.3:70b-instruct-q2_K"
-              className="h-8 w-52 rounded-lg border border-white/[0.1] bg-[#141418] px-2.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none transition-colors focus:border-violet-500/60"
-            />
+          {isVideoMode ? (
+            <div className="inline-flex h-8 items-center gap-2 rounded-lg border border-violet-500/25 bg-violet-500/10 px-2.5 font-mono text-xs text-violet-200">
+              <Film className="h-3.5 w-3.5 text-violet-300" />
+              <span>Wan 2.2 TI2V-5B</span>
+              <span className="text-[10px] font-sans text-violet-300/70">FP16 · T4</span>
+            </div>
+          ) : (
+            <>
+              <div className="relative">
+                <select
+                  aria-label="Target Ollama model"
+                  value={selectedPreset}
+                  onChange={(e) => onSelectPreset(e.target.value)}
+                  className="h-8 appearance-none rounded-lg border border-white/[0.1] bg-[#141418] py-0 pr-7 pl-2.5 font-mono text-xs text-zinc-100 outline-none transition-colors hover:border-white/[0.18] focus:border-violet-500/60"
+                >
+                  {MODEL_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id} className="bg-[#141418] text-zinc-100">
+                      {preset.label} — {preset.description} ({preset.vramHint})
+                    </option>
+                  ))}
+                  <option value={CUSTOM_MODEL_OPTION} className="bg-[#141418] text-zinc-100">
+                    Custom model…
+                  </option>
+                </select>
+                <ChevronDown className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              </div>
+
+              {isCustom && (
+                <input
+                  type="text"
+                  value={customModel}
+                  onChange={(e) => onChangeCustomModel(e.target.value)}
+                  placeholder="e.g. llama3.3:70b-instruct-q2_K"
+                  className="h-8 w-52 rounded-lg border border-white/[0.1] bg-[#141418] px-2.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none transition-colors focus:border-violet-500/60"
+                />
+              )}
+            </>
           )}
 
           {/* Auto-Idle Timeout */}
@@ -251,7 +304,9 @@ export function DeployControlBar({
               className={`h-2 w-2 rounded-full ${backendConnected ? pill.dot : 'bg-rose-400'}`}
             />
             <span className={backendConnected ? pill.text : 'text-rose-300'}>
-              {backendConnected ? status.state : 'API Down'}
+              {backendConnected
+                ? `${status.state}${status.mode === 'video' ? ' · Video' : ''}`
+                : 'API Down'}
             </span>
           </div>
         </div>

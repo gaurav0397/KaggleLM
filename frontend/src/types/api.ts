@@ -1,6 +1,12 @@
 export type WorkerState = 'Offline' | 'Queued' | 'Booting' | 'Online' | 'Error';
 
-export type NavView = 'chat' | 'settings';
+export type NavView = 'chat' | 'video' | 'settings';
+
+export type WorkerMode = 'llm' | 'video';
+
+export type VideoProvider = 'modal' | 'kaggle';
+
+export const DEFAULT_VIDEO_MODEL_ID = 'Wan-AI/Wan2.2-TI2V-5B-Diffusers';
 
 export type ChatMode = 'ask' | 'agent';
 
@@ -67,6 +73,10 @@ export interface ConfigResponse {
   hasApiKey: boolean;
   defaultIdleTimeoutMinutes: number;
   kernelSlug: string;
+  videoKernelSlug: string;
+  activeMode: WorkerMode;
+  videoProvider: VideoProvider;
+  modalVideoEndpointUrl: string;
   activeModel: string;
   activeTunnelUrl: string;
   lastDeployedAtUtc: string | null;
@@ -82,6 +92,10 @@ export interface ConfigUpdateRequest {
   regenerateApiKey?: boolean;
   defaultIdleTimeoutMinutes?: number;
   kernelSlug?: string;
+  videoKernelSlug?: string;
+  activeMode?: WorkerMode;
+  videoProvider?: VideoProvider;
+  modalVideoEndpointUrl?: string;
   activeTunnelUrl?: string;
   projectRoot?: string;
 }
@@ -89,6 +103,7 @@ export interface ConfigUpdateRequest {
 export interface DeployRequest {
   modelName: string;
   idleTimeoutMinutes: number;
+  mode?: WorkerMode;
 }
 
 export interface DeployResponse {
@@ -113,6 +128,8 @@ export interface StatusResponse {
   lastDeployedAtUtc: string | null;
   message: string;
   rawKaggleOutput: string | null;
+  mode?: WorkerMode;
+  activeJobId?: string | null;
 }
 
 export interface StopResponse {
@@ -223,4 +240,58 @@ export interface ChatThread {
   messages: ChatMessage[];
   createdAt: number;
   updatedAt: number;
+}
+
+// ---------------------------------------------------------------------------
+// Wan 2.2 Video Studio Types
+// ---------------------------------------------------------------------------
+export type VideoJobState = 'queued' | 'generating' | 'done' | 'error';
+
+export interface VideoGenerateRequest {
+  prompt: string;
+  negativePrompt: string;
+  width: number;
+  height: number;
+  numFrames: number;
+  numInferenceSteps: number;
+  guidanceScale: number;
+  seed: number | null;
+}
+
+export interface VideoGenerateResponse {
+  jobId: string;
+  status: VideoJobState;
+  error?: string;
+}
+
+export interface VideoJobStatusResponse {
+  jobId: string;
+  status: VideoJobState;
+  progress: number;
+  elapsedSeconds: number;
+  error: string | null;
+}
+
+export interface VideoSaveResponse {
+  saved: boolean;
+  path: string;
+  fullPath: string;
+  sizeBytes: number;
+}
+
+export interface GeneratedClip {
+  jobId: string;
+  prompt: string;
+  width: number;
+  height: number;
+  numFrames: number;
+  steps: number;
+  guidanceScale: number;
+  seed: number | null;
+  elapsedSeconds: number;
+  downloadUrl: string;
+  createdAt: number;
+  provider?: VideoProvider;
+  blob?: Blob;
+  savedPath?: string;
 }

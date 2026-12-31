@@ -10,7 +10,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { formatFriendlyError, getConfig, updateConfig } from '../services/api';
-import type { ConfigResponse, ToastTone } from '../types/api';
+import type { ConfigResponse, ToastTone, VideoProvider } from '../types/api';
 
 interface SettingsViewProps {
   onNotify: (tone: ToastTone, title: string, message: string, detail?: string) => void;
@@ -32,6 +32,8 @@ export function SettingsView({ onNotify, onConfigSaved }: SettingsViewProps) {
   const [ngrokMask, setNgrokMask] = useState('');
 
   const [ngrokStaticDomain, setNgrokStaticDomain] = useState('');
+  const [videoProvider, setVideoProvider] = useState<VideoProvider>('modal');
+  const [modalVideoEndpointUrl, setModalVideoEndpointUrl] = useState('');
   const [kernelSlug, setKernelSlug] = useState('kagglelm-worker');
   const [activeTunnelUrl, setActiveTunnelUrl] = useState('');
   const [defaultIdleTimeoutMinutes, setDefaultIdleTimeoutMinutes] = useState(30);
@@ -55,6 +57,8 @@ export function SettingsView({ onNotify, onConfigSaved }: SettingsViewProps) {
     setNgrokAuthToken('');
 
     setNgrokStaticDomain(cfg.ngrokStaticDomain);
+    setVideoProvider(cfg.videoProvider === 'kaggle' ? 'kaggle' : 'modal');
+    setModalVideoEndpointUrl(cfg.modalVideoEndpointUrl || '');
     setKernelSlug(cfg.kernelSlug || 'kagglelm-worker');
     setActiveTunnelUrl(cfg.activeTunnelUrl || '');
     setDefaultIdleTimeoutMinutes(cfg.defaultIdleTimeoutMinutes || 30);
@@ -93,6 +97,8 @@ export function SettingsView({ onNotify, onConfigSaved }: SettingsViewProps) {
         ...(kaggleApiKey.trim() ? { kaggleApiKey: kaggleApiKey.trim() } : {}),
         ...(ngrokAuthToken.trim() ? { ngrokAuthToken: ngrokAuthToken.trim() } : {}),
         ngrokStaticDomain: ngrokStaticDomain.trim(),
+        videoProvider,
+        modalVideoEndpointUrl: modalVideoEndpointUrl.trim(),
         ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
         kernelSlug: kernelSlug.trim() || 'kagglelm-worker',
         activeTunnelUrl: activeTunnelUrl.trim(),
@@ -323,6 +329,62 @@ export function SettingsView({ onNotify, onConfigSaved }: SettingsViewProps) {
                   className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#16161b] px-3 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none transition-colors focus:border-violet-500/60"
                 />
               </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Video Provider (Modal Serverless vs Kaggle GPU) */}
+        <section className="rounded-2xl border border-white/[0.08] bg-[#111115] p-5">
+          <h2 className="text-sm font-semibold text-zinc-100">Video Studio Provider</h2>
+          <p className="mt-0.5 text-xs text-zinc-500">
+            Choose <strong className="text-zinc-300">Modal</strong> for fast serverless L4 GPUs
+            (no queue, no ngrok, scales to zero) or <strong className="text-zinc-300">Kaggle</strong>{' '}
+            to use your existing kernel template.
+          </p>
+
+          <div className="mt-4 space-y-4">
+            <div className="grid grid-cols-2 gap-2.5 max-w-sm">
+              {(['modal', 'kaggle'] as const).map((provider) => {
+                const selected = videoProvider === provider;
+                return (
+                  <button
+                    key={provider}
+                    type="button"
+                    onClick={() => setVideoProvider(provider)}
+                    className={`rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors ${
+                      selected
+                        ? 'border-violet-500/50 bg-violet-500/15 text-violet-100'
+                        : 'border-white/[0.08] bg-[#16161b] text-zinc-400 hover:border-white/[0.16] hover:text-zinc-200'
+                    }`}
+                  >
+                    <p className="capitalize">{provider === 'modal' ? 'Modal (Recommended)' : 'Kaggle GPU'}</p>
+                    <p className="mt-0.5 text-[10px] font-normal text-zinc-500">
+                      {provider === 'modal' ? 'L4 24 GB · scales to zero' : 'T4 ×2 · ngrok tunnel'}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div>
+              <label
+                htmlFor="modal-endpoint-url"
+                className="mb-1.5 block text-xs font-medium text-zinc-300"
+              >
+                Modal Video Endpoint URL
+              </label>
+              <input
+                id="modal-endpoint-url"
+                type="text"
+                value={modalVideoEndpointUrl}
+                onChange={(e) => setModalVideoEndpointUrl(e.target.value)}
+                placeholder="https://gauravjaiswal031997--kagglelm-wan22-wan22generator-generate.modal.run"
+                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#16161b] px-3 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none transition-colors focus:border-violet-500/60"
+              />
+              <p className="mt-1 text-[10px] text-zinc-600">
+                Printed by <code className="font-mono text-zinc-400">modal/deploy-modal.ps1</code>.
+                Only the <code className="font-mono text-zinc-400">generate</code> HTTPS URL is needed.
+              </p>
             </div>
           </div>
         </section>

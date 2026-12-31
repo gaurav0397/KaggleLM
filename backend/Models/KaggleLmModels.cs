@@ -14,6 +14,10 @@ public sealed class AppConfig
     public string ApiKey { get; set; } = string.Empty;
     public int DefaultIdleTimeoutMinutes { get; set; } = 30;
     public string KernelSlug { get; set; } = "kagglelm-worker";
+    public string VideoKernelSlug { get; set; } = "kagglelm-video-worker";
+    public string ActiveMode { get; set; } = "llm";
+    public string VideoProvider { get; set; } = "modal";
+    public string ModalVideoEndpointUrl { get; set; } = "https://gauravjaiswal031997--kagglelm-wan22-wan22generator-generate.us-east.modal.run";
     public string ActiveModel { get; set; } = string.Empty;
     public string ActiveTunnelUrl { get; set; } = string.Empty;
     public DateTimeOffset? LastDeployedAtUtc { get; set; }
@@ -81,6 +85,10 @@ public sealed record ConfigResponse(
     bool HasApiKey,
     int DefaultIdleTimeoutMinutes,
     string KernelSlug,
+    string VideoKernelSlug,
+    string ActiveMode,
+    string VideoProvider,
+    string ModalVideoEndpointUrl,
     string ActiveModel,
     string ActiveTunnelUrl,
     DateTimeOffset? LastDeployedAtUtc,
@@ -100,13 +108,18 @@ public sealed record ConfigUpdateRequest(
     bool? RegenerateApiKey,
     int? DefaultIdleTimeoutMinutes,
     string? KernelSlug,
+    string? VideoKernelSlug,
+    string? ActiveMode,
+    string? VideoProvider,
+    string? ModalVideoEndpointUrl,
     string? ActiveTunnelUrl,
     string? ProjectRoot
 );
 
 public sealed record DeployRequest(
-    string ModelName,
-    int? IdleTimeoutMinutes
+    string? ModelName,
+    int? IdleTimeoutMinutes,
+    string? Mode = null
 );
 
 public sealed record DeployResponse(
@@ -140,7 +153,9 @@ public sealed record StatusResponse(
     int? IdleSecondsRemaining,
     DateTimeOffset? LastDeployedAtUtc,
     string Message,
-    string? RawKaggleOutput
+    string? RawKaggleOutput,
+    string Mode = "llm",
+    string? ActiveJobId = null
 );
 
 public sealed record StopResponse(
@@ -153,7 +168,10 @@ public sealed record WorkerHealthPayload(
     [property: JsonPropertyName("status")] string? Status,
     [property: JsonPropertyName("model")] string? Model,
     [property: JsonPropertyName("uptime_seconds")] int? UptimeSeconds,
-    [property: JsonPropertyName("idle_seconds_remaining")] int? IdleSecondsRemaining
+    [property: JsonPropertyName("idle_seconds_remaining")] int? IdleSecondsRemaining,
+    [property: JsonPropertyName("mode")] string? Mode = null,
+    [property: JsonPropertyName("active_job_id")] string? ActiveJobId = null,
+    [property: JsonPropertyName("error")] string? Error = null
 );
 
 public sealed record ProcessResult(
