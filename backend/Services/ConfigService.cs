@@ -103,6 +103,28 @@ public sealed class ConfigService
                 config.KernelSlug = SanitizeSlug(request.KernelSlug);
             }
 
+            if (request.VideoKernelSlug is not null)
+            {
+                config.VideoKernelSlug = SanitizeSlug(request.VideoKernelSlug, "kagglelm-video-worker");
+            }
+
+            if (request.ActiveMode is not null)
+            {
+                config.ActiveMode = NormalizeMode(request.ActiveMode);
+            }
+
+            if (request.VideoProvider is not null)
+            {
+                config.VideoProvider = NormalizeVideoProvider(request.VideoProvider);
+            }
+
+            if (request.ModalVideoEndpointUrl is not null)
+            {
+                config.ModalVideoEndpointUrl = string.IsNullOrWhiteSpace(request.ModalVideoEndpointUrl)
+                    ? string.Empty
+                    : AppConfig.NormalizeBaseUrl(request.ModalVideoEndpointUrl);
+            }
+
             if (request.ActiveTunnelUrl is not null)
             {
                 config.ActiveTunnelUrl = string.IsNullOrWhiteSpace(request.ActiveTunnelUrl)
@@ -132,6 +154,37 @@ public sealed class ConfigService
             var config = await LoadOrCreateLockedAsync(ct);
             mutator(config);
             await SaveLockedAsync(config, ct);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Persists a confirmed active tunnel URL (e.g. from READY_URL= or a successful /health probe)
+    /// to config.json only when it has changed, so it survives restarts without unnecessary disk writes.
+    /// </summary>
+    public async Task SaveActiveTunnelUrlIfChangedAsync(string rawUrl, CancellationToken ct = default)
+    {
+        var normalized = AppConfig.NormalizeBaseUrl(rawUrl);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return;
+        }
+
+        await _lock.WaitAsync(ct);
+        try
+        {
+            var config = await LoadOrCreateLockedAsync(ct);
+            if (string.Equals(config.ActiveTunnelUrl, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            config.ActiveTunnelUrl = normalized;
+            await SaveLockedAsync(config, ct);
+            _logger.LogInformation("Persisted active tunnel URL to config.json: {TunnelUrl}", normalized);
         }
         finally
         {
@@ -172,6 +225,32 @@ public sealed class ConfigService
         if (string.IsNullOrWhiteSpace(config.KernelSlug))
         {
             config.KernelSlug = "kagglelm-worker";
+            needsSave = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(config.VideoKernelSlug))
+        {
+            config.VideoKernelSlug = "kagglelm-video-worker";
+            needsSave = true;
+        }
+
+        var normalizedMode = NormalizeMode(config.ActiveMode);
+        if (!string.Equals(config.ActiveMode, normalizedMode, StringComparison.Ordinal))
+        {
+            config.ActiveMode = normalizedMode;
+            needsSave = true;
+        }
+
+        var normalizedProvider = NormalizeVideoProvider(config.VideoProvider);
+        if (!string.Equals(config.VideoProvider, normalizedProvider, StringComparison.Ordinal))
+        {
+            config.VideoProvider = normalizedProvider;
+            needsSave = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(config.ModalVideoEndpointUrl))
+        {
+            config.ModalVideoEndpointUrl = "https://gauravjaiswal031997--kagglelm-wan22-wan22generator-generate.us-east.modal.run";
             needsSave = true;
         }
 
@@ -238,12 +317,18 @@ public sealed class ConfigService
         return $"klm_{Convert.ToHexString(bytes).ToLowerInvariant()}";
     }
 
-    private static string SanitizeSlug(string raw)
+    private static string SanitizeSlug(string raw, string fallback = "kagglelm-worker")
     {
         var lowered = raw.Trim().ToLowerInvariant();
         var cleaned = SlugSanitizer.Replace(lowered, "-").Trim('-');
-        return string.IsNullOrWhiteSpace(cleaned) ? "kagglelm-worker" : cleaned;
+        return string.IsNullOrWhiteSpace(cleaned) ? fallback : cleaned;
     }
+
+    public static string NormalizeMode(string? raw) =>
+        string.Equals(raw?.Trim(), "video", StringComparison.OrdinalIgnoreCase) ? "video" : "llm";
+
+    public static string NormalizeVideoProvider(string? raw) =>
+        string.Equals(raw?.Trim(), "kaggle", StringComparison.OrdinalIgnoreCase) ? "kaggle" : "modal";
 
     private static ConfigResponse ToMaskedResponse(AppConfig config) =>
         new(
@@ -257,6 +342,10 @@ public sealed class ConfigService
             HasApiKey: !string.IsNullOrWhiteSpace(config.ApiKey),
             DefaultIdleTimeoutMinutes: config.DefaultIdleTimeoutMinutes,
             KernelSlug: config.KernelSlug,
+            VideoKernelSlug: config.VideoKernelSlug,
+            ActiveMode: NormalizeMode(config.ActiveMode),
+            VideoProvider: NormalizeVideoProvider(config.VideoProvider),
+            ModalVideoEndpointUrl: config.ModalVideoEndpointUrl,
             ActiveModel: config.ActiveModel,
             ActiveTunnelUrl: config.ResolveTunnelUrl(),
             LastDeployedAtUtc: config.LastDeployedAtUtc,
@@ -273,6 +362,10 @@ public sealed class ConfigService
             ApiKey = source.ApiKey,
             DefaultIdleTimeoutMinutes = source.DefaultIdleTimeoutMinutes,
             KernelSlug = source.KernelSlug,
+            VideoKernelSlug = source.VideoKernelSlug,
+            ActiveMode = source.ActiveMode,
+            VideoProvider = source.VideoProvider,
+            ModalVideoEndpointUrl = source.ModalVideoEndpointUrl,
             ActiveModel = source.ActiveModel,
             ActiveTunnelUrl = source.ActiveTunnelUrl,
             LastDeployedAtUtc = source.LastDeployedAtUtc,

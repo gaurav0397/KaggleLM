@@ -6,6 +6,10 @@ import type {
   StatusResponse,
   StopResponse,
   TerminalRunResponse,
+  VideoGenerateRequest,
+  VideoGenerateResponse,
+  VideoJobStatusResponse,
+  VideoSaveResponse,
   WorkspaceBrowseResponse,
   WorkspaceFileResponse,
   WorkspaceOpenResponse,
@@ -192,6 +196,104 @@ export function runTerminalCommand(
     method: 'POST',
     body: JSON.stringify({ command, cwd, timeoutSeconds }),
   });
+}
+
+// ---------------------------------------------------------------------------
+// Wan 2.2 Video Studio APIs
+// ---------------------------------------------------------------------------
+export function generateVideo(
+  body: VideoGenerateRequest,
+  provider: 'modal' | 'kaggle' = 'kaggle',
+): Promise<VideoGenerateResponse> {
+  return requestJson<VideoGenerateResponse>(
+    `/api/video/generate?provider=${encodeURIComponent(provider)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export function getVideoStatus(
+  jobId: string,
+  provider: 'modal' | 'kaggle' = 'kaggle',
+): Promise<VideoJobStatusResponse> {
+  return requestJson<VideoJobStatusResponse>(
+    `/api/video/status/${encodeURIComponent(jobId)}?provider=${encodeURIComponent(provider)}`,
+  );
+}
+
+export function getVideoDownloadUrl(
+  jobId: string,
+  provider: 'modal' | 'kaggle' = 'kaggle',
+): string {
+  return `${API_BASE_URL}/api/video/download/${encodeURIComponent(jobId)}?provider=${encodeURIComponent(provider)}`;
+}
+
+export function saveVideoToWorkspace(
+  jobId: string,
+  provider: 'modal' | 'kaggle' = 'kaggle',
+): Promise<VideoSaveResponse> {
+  return requestJson<VideoSaveResponse>(
+    `/api/video/download/${encodeURIComponent(jobId)}?saveToWorkspace=true&provider=${encodeURIComponent(provider)}`,
+  );
+}
+
+/**
+ * Sends a Wan 2.2 generation request to the configured Modal serverless endpoint
+ * via the local .NET proxy (10-minute timeout) and returns the raw MP4 Blob.
+ */
+export async function generateModalVideo(body: VideoGenerateRequest): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/video/generate-modal`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    throw new ApiError(
+      `Cannot reach KaggleLM backend at ${API_BASE_URL}. Is the app running?`,
+      0,
+      err instanceof Error ? err.message : undefined,
+    );
+  }
+
+  if (!response.ok) {
+    const errPayload = await parseJsonSafe<unknown>(response);
+    const { message, detail } = extractErrorMessage(
+      errPayload,
+      `Modal generation failed (HTTP ${response.status}).`,
+    );
+    throw new ApiError(message, response.status, detail);
+  }
+
+  return await response.blob();
+}
+
+export async function saveClipBlobToWorkspace(
+  blob: Blob,
+  filename: string,
+): Promise<VideoSaveResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/video/save-clip?filename=${encodeURIComponent(filename)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'video/mp4' },
+      body: blob,
+    },
+  );
+  const payload = await parseJsonSafe<unknown>(response);
+  if (!response.ok) {
+    const { message, detail } = extractErrorMessage(
+      payload,
+      `Failed to save clip (HTTP ${response.status}).`,
+    );
+    throw new ApiError(message, response.status, detail);
+  }
+  return payload as VideoSaveResponse;
 }
 
 export interface ChatCompletionMessage {
@@ -385,10 +487,20 @@ export function formatFriendlyError(error: unknown): {
       };
     }
 
-    if (error.status === 503 || combined.includes('no active kagglelm worker tunnel')) {
+    const missingTunnelMessage =
+      combined.includes('no active') && combined.includes('tunnel url');
+    if (missingTunnelMessage) {
       return {
         title: 'Worker Tunnel Offline',
         message: 'Deploy a model to Kaggle or set an active tunnel URL in Settings first.',
+        detail: error.detail,
+      };
+    }
+
+    if (error.status === 503) {
+      return {
+        title: 'Worker Temporarily Busy',
+        message: error.message || 'The remote worker returned HTTP 503. Please wait a moment and retry.',
         detail: error.detail,
       };
     }

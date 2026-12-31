@@ -9,6 +9,7 @@ namespace KaggleLM.Api.Services;
 public sealed class DeployService
 {
     public const string HealthClientName = "WorkerHealth";
+    public const string DefaultVideoModelId = "Wan-AI/Wan2.2-TI2V-5B-Diffusers";
 
     private const string ModelPlaceholder = "__KAGGLELM_MODEL_NAME__";
     private const string NgrokTokenPlaceholder = "__KAGGLELM_NGROK_TOKEN__";
@@ -47,22 +48,32 @@ public sealed class DeployService
         DeployRequest request,
         CancellationToken ct = default)
     {
+        var config = await _configService.GetAsync(ct);
+        var mode = ConfigService.NormalizeMode(request.Mode ?? config.ActiveMode);
+        var isVideo = mode == "video";
+
         var modelName = request.ModelName?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(modelName))
         {
-            return (false, StatusCodes.Status400BadRequest, new DeployResponse(
-                Success: false,
-                KernelId: string.Empty,
-                ModelName: string.Empty,
-                IdleTimeoutMinutes: 0,
-                BundlePath: string.Empty,
-                ExpectedTunnelUrl: null,
-                Message: "`modelName` is required (e.g. `qwen2.5-coder:14b`).",
-                CliOutput: null
-            ));
+            if (isVideo)
+            {
+                modelName = DefaultVideoModelId;
+            }
+            else
+            {
+                return (false, StatusCodes.Status400BadRequest, new DeployResponse(
+                    Success: false,
+                    KernelId: string.Empty,
+                    ModelName: string.Empty,
+                    IdleTimeoutMinutes: 0,
+                    BundlePath: string.Empty,
+                    ExpectedTunnelUrl: null,
+                    Message: "`modelName` is required (e.g. `qwen2.5-coder:14b`).",
+                    CliOutput: null
+                ));
+            }
         }
 
-        var config = await _configService.GetAsync(ct);
         var missingFields = new List<string>();
         if (string.IsNullOrWhiteSpace(config.KaggleUsername)) missingFields.Add("kaggleUsername");
         if (string.IsNullOrWhiteSpace(config.KaggleApiKey)) missingFields.Add("kaggleApiKey");
@@ -82,10 +93,31 @@ public sealed class DeployService
             ));
         }
 
+        // Kaggle free tier usually allows 1 active GPU session; cleanly shut down any
+        // running worker of the opposite mode before pushing the new kernel.
+        var existingTunnel = config.ResolveTunnelUrl();
+        if (!string.IsNullOrWhiteSpace(existingTunnel))
+        {
+            var runningHealth = await ProbeHealthAsync(existingTunnel, ct);
+            if (runningHealth is not null)
+            {
+                var runningMode = ConfigService.NormalizeMode(runningHealth.Mode);
+                if (!string.Equals(runningMode, mode, StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger.LogInformation(
+                        "Switching mode {FromMode} -> {ToMode}; stopping active worker at {TunnelUrl}...",
+                        runningMode, mode, existingTunnel);
+                    await StopAsync(ct);
+                    await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                }
+            }
+        }
+
         var idleTimeout = request.IdleTimeoutMinutes ?? config.DefaultIdleTimeoutMinutes;
         idleTimeout = Math.Clamp(idleTimeout, 0, 720);
 
-        var templatePath = ResolveWorkerTemplatePath();
+        var templateFileName = isVideo ? "video_worker_template.py" : "server_template.py";
+        var templatePath = ResolveWorkerTemplatePath(templateFileName);
         if (templatePath is null)
         {
             return (false, StatusCodes.Status500InternalServerError, new DeployResponse(
@@ -95,20 +127,22 @@ public sealed class DeployService
                 IdleTimeoutMinutes: idleTimeout,
                 BundlePath: string.Empty,
                 ExpectedTunnelUrl: null,
-                Message: "Could not locate worker/server_template.py relative to the backend directory.",
+                Message: $"Could not locate worker/{templateFileName} relative to the backend directory.",
                 CliOutput: null
             ));
         }
 
-        var kernelId = $"{config.KaggleUsername}/{config.KernelSlug}";
-        var bundleDir = Path.Combine(_env.ContentRootPath, "deploy_bundle");
+        var slug = isVideo ? config.VideoKernelSlug : config.KernelSlug;
+        var kernelId = $"{config.KaggleUsername}/{slug}";
+        var bundleFolderName = isVideo ? "deploy_bundle_video" : "deploy_bundle";
+        var bundleDir = Path.Combine(_env.ContentRootPath, bundleFolderName);
         Directory.CreateDirectory(bundleDir);
 
         var templateContent = await File.ReadAllTextAsync(templatePath, Utf8NoBom, ct);
         string renderedScript;
         try
         {
-            renderedScript = RenderWorkerScript(templateContent, modelName, config, idleTimeout);
+            renderedScript = RenderWorkerScript(templateContent, modelName, config, idleTimeout, templateFileName);
         }
         catch (InvalidOperationException ex)
         {
@@ -124,14 +158,14 @@ public sealed class DeployService
             ));
         }
 
-        var scriptPath = Path.Combine(bundleDir, "server_template.py");
+        var scriptPath = Path.Combine(bundleDir, templateFileName);
         await File.WriteAllTextAsync(scriptPath, renderedScript.Replace("\r\n", "\n"), Utf8NoBom, ct);
 
         var metadata = new Dictionary<string, object>
         {
             ["id"] = kernelId,
-            ["title"] = "KaggleLM Worker",
-            ["code_file"] = "server_template.py",
+            ["title"] = isVideo ? "KaggleLM Video Worker" : "KaggleLM Worker",
+            ["code_file"] = templateFileName,
             ["language"] = "python",
             ["kernel_type"] = "script",
             ["is_private"] = true,
@@ -148,7 +182,9 @@ public sealed class DeployService
         var metadataJson = JsonSerializer.Serialize(metadata, MetadataJsonOptions);
         await File.WriteAllTextAsync(metadataPath, metadataJson, Utf8NoBom, ct);
 
-        _logger.LogInformation("Pushing Kaggle kernel {KernelId} for model {ModelName} (idle={Idle}m)...", kernelId, modelName, idleTimeout);
+        _logger.LogInformation(
+            "Pushing Kaggle {Mode} kernel {KernelId} for model {ModelName} (idle={Idle}m)...",
+            mode, kernelId, modelName, idleTimeout);
         var result = await _kaggleProcess.PushKernelAsync(bundleDir, config, ct);
 
         var expectedTunnelUrl = string.IsNullOrWhiteSpace(config.NgrokStaticDomain)
@@ -173,15 +209,20 @@ public sealed class DeployService
 
         await _configService.MutateAsync(c =>
         {
+            c.ActiveMode = mode;
             c.ActiveModel = modelName;
             c.LastDeployedAtUtc = DateTimeOffset.UtcNow;
-            // For ephemeral tunnels, clear any stale URL until the user sets the new READY_URL.
-            c.ActiveTunnelUrl = expectedTunnelUrl ?? string.Empty;
+            // Only overwrite activeTunnelUrl when a static domain is known;
+            // never wipe a previously saved URL unnecessarily during deploy.
+            if (!string.IsNullOrWhiteSpace(expectedTunnelUrl))
+            {
+                c.ActiveTunnelUrl = expectedTunnelUrl;
+            }
         }, ct);
 
         var message = expectedTunnelUrl is not null
-            ? $"Kernel pushed to Kaggle. Worker will come online at {expectedTunnelUrl}."
-            : "Kernel pushed to Kaggle. Copy READY_URL from the Kaggle kernel logs and save it via POST /api/config (activeTunnelUrl).";
+            ? $"{(isVideo ? "Video" : "LLM")} kernel pushed to Kaggle. Worker will come online at {expectedTunnelUrl}."
+            : $"{(isVideo ? "Video" : "LLM")} kernel pushed to Kaggle. Copy READY_URL from the Kaggle logs into Settings (activeTunnelUrl).";
 
         return (true, StatusCodes.Status200OK, new DeployResponse(
             Success: true,
@@ -198,13 +239,15 @@ public sealed class DeployService
     public async Task<StatusResponse> GetStatusAsync(CancellationToken ct = default)
     {
         var config = await _configService.GetAsync(ct);
+        var activeMode = ConfigService.NormalizeMode(config.ActiveMode);
+        var activeSlug = activeMode == "video" ? config.VideoKernelSlug : config.KernelSlug;
         var tunnelUrl = config.ResolveTunnelUrl();
         var hasCredentials =
             !string.IsNullOrWhiteSpace(config.KaggleUsername) &&
             !string.IsNullOrWhiteSpace(config.KaggleApiKey);
         var kernelId = string.IsNullOrWhiteSpace(config.KaggleUsername)
             ? null
-            : $"{config.KaggleUsername}/{config.KernelSlug}";
+            : $"{config.KaggleUsername}/{activeSlug}";
 
         Task<ProcessResult?> kaggleTask = hasCredentials && kernelId is not null
             ? FetchKaggleStatusSafeAsync(kernelId, config, ct)
@@ -224,9 +267,29 @@ public sealed class DeployService
 
         if (health is not null)
         {
+            // Persist the confirmed healthy tunnel URL so it survives backend restarts
+            // and never gets lost during subsequent transient poll failures.
+            if (!string.IsNullOrWhiteSpace(tunnelUrl))
+            {
+                await _configService.SaveActiveTunnelUrlIfChangedAsync(tunnelUrl, ct);
+            }
+
+            var detectedMode = ConfigService.NormalizeMode(health.Mode ?? activeMode);
+            var isError = string.Equals(health.Status, "error", StringComparison.OrdinalIgnoreCase);
             var isOnline = string.Equals(health.Status, "online", StringComparison.OrdinalIgnoreCase);
+            var workerState = isError ? WorkerState.Error : isOnline ? WorkerState.Online : WorkerState.Booting;
+            var statusMessage = isError
+                ? $"Remote {detectedMode} worker error: {health.Error ?? "check Kaggle logs."}"
+                : isOnline
+                    ? detectedMode == "video"
+                        ? "Wan 2.2 video worker is online and ready to generate."
+                        : "Remote worker is online and ready for OpenAI-compatible requests."
+                    : detectedMode == "video"
+                        ? "Video worker container is reachable and installing/loading Wan 2.2."
+                        : "Remote worker container is reachable and pulling/loading the model.";
+
             return new StatusResponse(
-                State: isOnline ? WorkerState.Online : WorkerState.Booting,
+                State: workerState,
                 KernelId: kernelId,
                 KaggleStatus: parsedKaggleStatus ?? "running",
                 TunnelUrl: tunnelUrl,
@@ -234,10 +297,10 @@ public sealed class DeployService
                 UptimeSeconds: health.UptimeSeconds,
                 IdleSecondsRemaining: health.IdleSecondsRemaining,
                 LastDeployedAtUtc: config.LastDeployedAtUtc,
-                Message: isOnline
-                    ? "Remote worker is online and ready for OpenAI-compatible requests."
-                    : "Remote worker container is reachable and pulling/loading the model.",
-                RawKaggleOutput: rawKaggleOutput
+                Message: statusMessage,
+                RawKaggleOutput: rawKaggleOutput,
+                Mode: detectedMode,
+                ActiveJobId: health.ActiveJobId
             );
         }
 
@@ -266,7 +329,9 @@ public sealed class DeployService
             IdleSecondsRemaining: null,
             LastDeployedAtUtc: config.LastDeployedAtUtc,
             Message: message,
-            RawKaggleOutput: rawKaggleOutput
+            RawKaggleOutput: rawKaggleOutput,
+            Mode: activeMode,
+            ActiveJobId: null
         );
     }
 
@@ -445,12 +510,12 @@ public sealed class DeployService
         return null;
     }
 
-    private string? ResolveWorkerTemplatePath()
+    private string? ResolveWorkerTemplatePath(string fileName)
     {
         var candidates = new[]
         {
-            Path.GetFullPath(Path.Combine(_env.ContentRootPath, "..", "worker", "server_template.py")),
-            Path.GetFullPath(Path.Combine(_env.ContentRootPath, "worker", "server_template.py"))
+            Path.GetFullPath(Path.Combine(_env.ContentRootPath, "..", "worker", fileName)),
+            Path.GetFullPath(Path.Combine(_env.ContentRootPath, "worker", fileName))
         };
 
         foreach (var candidate in candidates)
@@ -464,7 +529,7 @@ public sealed class DeployService
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
-            var probe = Path.Combine(dir.FullName, "worker", "server_template.py");
+            var probe = Path.Combine(dir.FullName, "worker", fileName);
             if (File.Exists(probe))
             {
                 return probe;
@@ -480,7 +545,8 @@ public sealed class DeployService
         string template,
         string modelName,
         AppConfig config,
-        int idleTimeoutMinutes)
+        int idleTimeoutMinutes,
+        string templateFileName)
     {
         var required = new[]
         {
@@ -496,7 +562,7 @@ public sealed class DeployService
             if (!template.Contains(placeholder, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
-                    $"worker/server_template.py is missing expected placeholder '{placeholder}'."
+                    $"worker/{templateFileName} is missing expected placeholder '{placeholder}'."
                 );
             }
         }

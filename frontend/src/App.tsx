@@ -4,6 +4,7 @@ import { DeployControlBar } from './components/DeployControlBar';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastContainer';
+import { VideoStudio } from './components/VideoStudio';
 import { useChat } from './hooks/useChat';
 import { useWorkerStatus } from './hooks/useWorkerStatus';
 import {
@@ -14,14 +15,18 @@ import {
   getWorkspaceTree,
   openWorkspace,
   stopWorker,
+  updateConfig,
 } from './services/api';
 import {
   CUSTOM_MODEL_OPTION,
+  DEFAULT_VIDEO_MODEL_ID,
   MODEL_PRESETS,
   type ConfigResponse,
   type NavView,
   type ToastItem,
   type ToastTone,
+  type VideoProvider,
+  type WorkerMode,
   type WorkspaceNode,
 } from './types/api';
 
@@ -32,6 +37,9 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
 
+  const [deployMode, setDeployMode] = useState<WorkerMode>('llm');
+  const [videoProvider, setVideoProvider] = useState<VideoProvider>('modal');
+  const [modalVideoEndpointUrl, setModalVideoEndpointUrl] = useState<string>('');
   const [selectedPreset, setSelectedPreset] = useState<string>(MODEL_PRESETS[0].id);
   const [customModel, setCustomModel] = useState<string>('');
   const [idleTimeoutMinutes, setIdleTimeoutMinutes] = useState<number>(30);
@@ -128,7 +136,12 @@ export default function App() {
     ) {
       setIdleTimeoutMinutes(cfg.defaultIdleTimeoutMinutes);
     }
-    if (cfg.activeModel) {
+    if (cfg.activeMode === 'video' || cfg.activeMode === 'llm') {
+      setDeployMode(cfg.activeMode);
+    }
+    setVideoProvider(cfg.videoProvider === 'kaggle' ? 'kaggle' : 'modal');
+    setModalVideoEndpointUrl(cfg.modalVideoEndpointUrl || '');
+    if (cfg.activeModel && cfg.activeMode !== 'video') {
       const isPreset = MODEL_PRESETS.some((p) => p.id === cfg.activeModel);
       if (isPreset) {
         setSelectedPreset(cfg.activeModel);
@@ -184,7 +197,10 @@ export default function App() {
   );
 
   const handleDeploy = async () => {
-    if (!selectedModel) {
+    const isVideo = deployMode === 'video';
+    const targetModel = isVideo ? DEFAULT_VIDEO_MODEL_ID : selectedModel;
+
+    if (!targetModel) {
       notify('warning', 'Model Required', 'Pick a preset or enter a custom Ollama model tag.');
       return;
     }
@@ -192,10 +208,16 @@ export default function App() {
     setIsDeploying(true);
     try {
       const result = await deployWorker({
-        modelName: selectedModel,
+        modelName: targetModel,
         idleTimeoutMinutes,
+        mode: deployMode,
       });
-      notify('success', 'Kernel Deployed', result.message, result.cliOutput ?? undefined);
+      notify(
+        'success',
+        isVideo ? 'Video Worker Deployed' : 'Kernel Deployed',
+        result.message,
+        result.cliOutput ?? undefined,
+      );
       await refreshStatus();
     } catch (err) {
       const formatted = formatFriendlyError(err);
@@ -204,6 +226,21 @@ export default function App() {
       setIsDeploying(false);
     }
   };
+
+  const handleChangeVideoProvider = useCallback(
+    async (provider: VideoProvider) => {
+      setVideoProvider(provider);
+      try {
+        const updated = await updateConfig({ videoProvider: provider });
+        setVideoProvider(updated.videoProvider === 'kaggle' ? 'kaggle' : 'modal');
+        setModalVideoEndpointUrl(updated.modalVideoEndpointUrl || '');
+      } catch (err) {
+        const formatted = formatFriendlyError(err);
+        notify('error', formatted.title, formatted.message, formatted.detail);
+      }
+    },
+    [notify],
+  );
 
   const handleStop = async () => {
     setIsStopping(true);
@@ -260,6 +297,13 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Always-Visible Deploy & Status Control Bar */}
         <DeployControlBar
+          deployMode={deployMode}
+          onChangeDeployMode={(mode) => {
+            setDeployMode(mode);
+            if (mode === 'video' && activeView === 'chat') {
+              setActiveView('video');
+            }
+          }}
           selectedPreset={selectedPreset}
           onSelectPreset={setSelectedPreset}
           customModel={customModel}
@@ -298,6 +342,16 @@ export default function App() {
             workerState={status.state}
             inspectorOpen={inspectorOpen}
             onToggleInspector={() => setInspectorOpen((o) => !o)}
+          />
+        ) : activeView === 'video' ? (
+          <VideoStudio
+            status={status}
+            videoProvider={videoProvider}
+            onChangeVideoProvider={(p) => void handleChangeVideoProvider(p)}
+            modalVideoEndpointUrl={modalVideoEndpointUrl}
+            hasWorkspace={Boolean(projectRoot)}
+            onWorkspaceMutated={() => void refreshTree()}
+            onNotify={notify}
           />
         ) : (
           <SettingsView onNotify={notify} onConfigSaved={syncModelSelection} />

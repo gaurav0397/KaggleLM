@@ -69,11 +69,18 @@ namespace KaggleLM.Api
             builder.Services.AddSingleton<ProxyService>();
             builder.Services.AddSingleton<WorkspaceService>();
             builder.Services.AddSingleton<TerminalService>();
+            builder.Services.AddSingleton<VideoProxyService>();
 
             // Named HttpClients
             builder.Services.AddHttpClient(DeployService.HealthClientName, client =>
             {
                 client.Timeout = TimeSpan.FromSeconds(5);
+            });
+
+            builder.Services.AddHttpClient(VideoProxyService.VideoClientName, client =>
+            {
+                // Serverless Modal cold start + Wan 2.2 render / MP4 stream can take several minutes.
+                client.Timeout = TimeSpan.FromMinutes(15);
             });
 
             builder.Services.AddHttpClient(ProxyService.ProxyClientName, client =>
@@ -92,7 +99,18 @@ namespace KaggleLM.Api
             if (hasBundledUi)
             {
                 app.UseDefaultFiles();
-                app.UseStaticFiles();
+                app.UseStaticFiles(new StaticFileOptions
+                {
+                    OnPrepareResponse = ctx =>
+                    {
+                        // Never let WebView2 cache index.html across rebuilds (hashed assets stay fast).
+                        if (ctx.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ctx.Context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+                            ctx.Context.Response.Headers.Pragma = "no-cache";
+                        }
+                    }
+                });
             }
 
             // Local readiness probe for KaggleLM.Desktop before initializing WebView2.
@@ -120,6 +138,10 @@ namespace KaggleLM.Api
                     "GET  /api/workspace/file?path=...",
                     "POST /api/workspace/file",
                     "POST /api/terminal/run",
+                    "POST /api/video/generate",
+                    "POST /api/video/generate-modal",
+                    "GET  /api/video/status/{jobId}",
+                    "GET  /api/video/download/{jobId}",
                     "GET  /v1/models",
                     "POST /v1/chat/completions"
                 }
@@ -314,6 +336,56 @@ namespace KaggleLM.Api
                 {
                     return Results.BadRequest(new { message = ex.Message });
                 }
+            });
+
+            // -----------------------------------------------------------------------
+            // Wan 2.2 Video Studio Proxy Endpoints
+            // -----------------------------------------------------------------------
+            app.MapPost("/api/video/generate", async (
+                HttpContext context,
+                string? provider,
+                VideoProxyService videoProxy,
+                CancellationToken ct) =>
+            {
+                return await videoProxy.GenerateAsync(context, provider, ct);
+            });
+
+            app.MapPost("/api/video/generate-modal", async (
+                HttpContext context,
+                bool? saveToWorkspace,
+                VideoProxyService videoProxy,
+                CancellationToken ct) =>
+            {
+                await videoProxy.GenerateModalAsync(context, saveToWorkspace == true, ct);
+            });
+
+            app.MapPost("/api/video/save-clip", async (
+                HttpContext context,
+                string? filename,
+                VideoProxyService videoProxy,
+                CancellationToken ct) =>
+            {
+                await videoProxy.SaveClipBytesAsync(context, filename, ct);
+            });
+
+            app.MapGet("/api/video/status/{jobId}", async (
+                string jobId,
+                string? provider,
+                VideoProxyService videoProxy,
+                CancellationToken ct) =>
+            {
+                return await videoProxy.GetStatusAsync(jobId, provider, ct);
+            });
+
+            app.MapGet("/api/video/download/{jobId}", async (
+                HttpContext context,
+                string jobId,
+                bool? saveToWorkspace,
+                string? provider,
+                VideoProxyService videoProxy,
+                CancellationToken ct) =>
+            {
+                await videoProxy.DownloadAsync(context, jobId, saveToWorkspace == true, provider, ct);
             });
 
             // -----------------------------------------------------------------------
